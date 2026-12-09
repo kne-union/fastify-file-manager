@@ -43,7 +43,8 @@ module.exports = fp(async (fastify, fastifyOptions) => {
       language ? { language } : {},
       tenantId != null ? { tenantId } : {}
     );
-    const node = await group.models.tag.findOne({ where });
+    // 并发创建产生同名脏数据时，稳定取最早一条
+    const node = await group.models.tag.findOne({ where, order: [['id', 'ASC']] });
     return node ? (typeof node.get === 'function' ? node.get({ plain: true }) : node) : null;
   };
 
@@ -543,28 +544,57 @@ module.exports = fp(async (fastify, fastifyOptions) => {
       .map(segment => segment.trim())
       .filter(segment => segment && segment !== '.' && segment !== '..');
 
+  // 同进程并发 ensurePath 串行化（如数字人横竖屏同时上传），跨进程仍靠下方 catch + 回查
+  const ensurePathChains = new Map();
+
   /**
    * 按路径逐级确保文件夹存在（不存在则创建），返回叶子文件夹 id；空路径返回 null（根目录）
+   * 并发 ensurePath 同一路径时，mkdir 可能撞同名；捕获后重新 find，保证幂等
    */
   const ensurePath = async ({ type, path: folderPath, language, tenantId }) => {
     if (!type) {
       throw new Error('必须传入类型');
     }
-    const segments = normalizePathSegments(folderPath);
-    let parentId = null;
-    for (const name of segments) {
-      const existing = await findChildByName({ type, parentId, name, language, tenantId });
-      if (existing) {
+    const lockKey = `${type}:${tenantId ?? ''}:${language ?? ''}:${normalizePathSegments(folderPath).join('/')}`;
+    const previous = ensurePathChains.get(lockKey) || Promise.resolve();
+    let release;
+    const gate = new Promise(resolve => {
+      release = resolve;
+    });
+    const tail = previous.catch(() => {}).then(() => gate);
+    ensurePathChains.set(lockKey, tail);
+
+    await previous.catch(() => {});
+    try {
+      const segments = normalizePathSegments(folderPath);
+      let parentId = null;
+      for (const name of segments) {
+        let existing = await findChildByName({ type, parentId, name, language, tenantId });
+        if (!existing) {
+          try {
+            await mkdir({ type, name, parentId, language, tenantId });
+          } catch (e) {
+            if (!String((e && e.message) || '').includes('同一文件夹下已存在同名')) {
+              throw e;
+            }
+          }
+          existing = await findChildByName({ type, parentId, name, language, tenantId });
+        }
+        if (!existing) {
+          throw new Error(`创建文件夹失败：${name}`);
+        }
         if (getNodeKind(existing) !== 'folder') {
           throw new Error(`路径冲突：${name} 不是文件夹`);
         }
         parentId = existing.id;
-        continue;
       }
-      const created = await mkdir({ type, name, parentId, language, tenantId });
-      parentId = created.id;
+      return parentId;
+    } finally {
+      release();
+      if (ensurePathChains.get(lockKey) === tail) {
+        ensurePathChains.delete(lockKey);
+      }
     }
-    return parentId;
   };
 
   /**
