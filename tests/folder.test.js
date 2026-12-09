@@ -342,6 +342,22 @@ describe('folder services', () => {
     assert.equal(node.parentId, leafId);
   });
 
+  it('should ensurePath tolerate concurrent mkdir on the same path', async () => {
+    const type = 'fs-ensure-path-race';
+    const [left, right] = await Promise.all([
+      services.folder.ensurePath({ type, path: 'Digital/Generated' }),
+      services.folder.ensurePath({ type, path: 'Digital/Generated' })
+    ]);
+    assert.ok(left);
+    assert.equal(String(left), String(right));
+    const tree = await services.folder.getTree({ type });
+    assert.equal(tree.length, 1);
+    assert.equal(tree[0].name, 'Digital');
+    assert.equal(tree[0].children.length, 1);
+    assert.equal(tree[0].children[0].name, 'Generated');
+    assert.equal(String(tree[0].children[0].id), String(left));
+  });
+
   it('POST /upload without path should attach to admin-file-system root', async () => {
     const boundary = '----UploadRootBoundary';
     const payload = [
