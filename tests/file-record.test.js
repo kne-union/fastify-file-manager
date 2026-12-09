@@ -253,6 +253,12 @@ describe('fastify-file-manager', () => {
         message: '文件不存在'
       });
     });
+
+    it('should throw 文件不存在 for missing uuid without bigint syntax error', async () => {
+      await assert.rejects(() => services.fileRecord.getFileInfo({ id: '7314eb60-c307-4f6c-8761-06ebfd57f32e' }), {
+        message: '文件不存在'
+      });
+    });
   });
 
   describe('getFileList', () => {

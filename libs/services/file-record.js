@@ -32,9 +32,8 @@ module.exports = fp(async (fastify, fastifyOptions) => {
       file = await models.fileRecord.findOne({
         where: { uuid: key }
       });
-    }
-    // 兼容历史节点把主键写进 options.fileId / 接口传主键的情况
-    if (!file) {
+    } else {
+      // 兼容历史节点把主键写进 options.fileId / 接口传主键；UUID 未命中时禁止 findByPk(uuid)（bigint 列会 500）
       file = await models.fileRecord.findByPk(key);
     }
 
