@@ -14,7 +14,7 @@
 | `createAuthenticate`        | function | `() => []`                           | 否  | 扁平文件接口认证中间件工厂（`file:read` / `file:write` / `file:mange`）              |
 | `enableFolder`              | boolean  | `true`                               | 否  | 是否启用文件夹能力（插件内部自动注册 `@kne/fastify-group`）                           |
 | `groupName`                 | string   | `'file-manager-folder'`              | 否  | 内部 fastify-group 命名空间名（挂在 `fastify[groupName]`）                      |
-| `groupPrefix`               | string   | `` `${prefix}/folder-group` ``       | 否  | 内部 group HTTP 前缀（`getAuthenticate` 固定 403，禁止直接访问）                 |
+| `groupPrefix`               | string   | `` `${prefix}/folder-group` ``       | 否  | 已废弃：内嵌 group 使用 registerHttp:false，不再挂 HTTP                 |
 | `groupDbTableNamePrefix`    | string   | `'t_'`                               | 否  | 内部 group 表名前缀（最终表如 `t_file_manager_folder_tag`）                      |
 | `defaultFolderType`         | string   | `'admin-file-system'`                | 否  | 文件夹相关默认业务域 type（上传自动挂载、`folder/tree`、`folder/add-files` 未传 type 时使用） |
 | `getAuthenticate`           | function | `() => []`                           | 否  | 文件夹接口认证工厂，入参 `read` \| `write` \| `delete`，应在 hook 内按 `request.type` 鉴权 |
