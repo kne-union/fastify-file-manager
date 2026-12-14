@@ -52,7 +52,7 @@ module.exports = async function createTestApp(options = {}, setup) {
     app,
     services: app.fileManager.services,
     models: app.fileManager.models,
-    groupServices: app[groupName].services,
+    groupServices: app[groupName]?.services,
     tmpDir,
     thumbnailRoot,
     async close() {

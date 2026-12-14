@@ -32,6 +32,16 @@ module.exports = fp(
         getAuthenticate: () => {
           return [];
         },
+        // 一次性上传短码：默认 auto（有 fastify.shorten 或自定义 sign/decode 时启用）
+        uploadShorten: {
+          enabled: 'auto',
+          shortenName: 'shorten',
+          headerName: 'x-upload-shorten',
+          queryName: 'shorten',
+          ttlMs: 15 * 60 * 1000,
+          once: true,
+          issueAuthenticate: null
+        },
         thumbnailConcurrency: Math.max(1, Math.min(4, os.cpus().length - 1)),
         thumbnailHeavyConcurrency: 1,
         thumbnailMaxQueue: 100,
