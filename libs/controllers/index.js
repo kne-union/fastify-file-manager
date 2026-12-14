@@ -1,5 +1,4 @@
 const fp = require('fastify-plugin');
-const { withMcpDeny } = require('../utils/mcp-deny');
 const { str, num, any, obj, list, success, empty, fileRecordProperties, fileRecord, folderNode, folderTreeNode } = require('../schema/response');
 
 const DEFAULT_FOLDER_TYPE = 'admin-file-system';
@@ -125,7 +124,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/upload`,
     {
       onRequest: uploadAuth,
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FILE],
         'x-mcp-scenarios': ['文件上传'],
         'x-mcp-confirm': true,
@@ -152,7 +152,7 @@ module.exports = fp(async (fastify, options) => {
           }
         },
         response: uploadedRecord('上传后的文件记录，挂载到文件系统时带 folder')
-      })
+      }
     },
     async request => {
       const file = await request.file();
@@ -197,7 +197,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/uploadUrl`,
     {
       onRequest: options.createAuthenticate('file:write'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FILE],
         summary: '上传URL文件',
         description:
@@ -219,7 +220,7 @@ module.exports = fp(async (fastify, options) => {
           }
         },
         response: uploadedRecord('保存后的文件记录，挂载到文件系统时带 folder')
-      })
+      }
     },
     async request => {
       const record = await services.fileRecord.uploadFromUrl({
@@ -236,7 +237,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/file-url/:id`,
     {
       onRequest: options.createAuthenticate('file:read'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FILE],
         summary: '获取文件url',
         description: '获取文件访问地址：本地存储返回 {prefix}/file/{hash}{扩展名}?filename={文件名}（本地文件不存在返回 404），OSS 存储返回 ossAdapter.getFileLink 的结果',
@@ -250,7 +252,7 @@ module.exports = fp(async (fastify, options) => {
         response: {
           200: { description: '文件访问地址；本地存储时为 text/plain 字符串' }
         }
-      })
+      }
     },
     async request => {
       const { id } = request.params;
@@ -262,7 +264,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/file-id/:id`,
     {
       onRequest: options.createAuthenticate('file:read'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FILE],
         summary: '获取文件信息',
         description: '直接输出文件内容（非 JSON）：OSS 存储下载后按原 MIME 类型返回；本地存储通过静态文件服务返回。attachment 为 true 时以附件形式下载',
@@ -283,7 +286,7 @@ module.exports = fp(async (fastify, options) => {
         response: {
           200: { description: '文件二进制内容，Content-Type 为文件 MIME 类型' }
         }
-      })
+      }
     },
     async (request, reply) => {
       const { id } = request.params;
@@ -305,7 +308,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/thumbnail/:id`,
     {
       onRequest: options.createAuthenticate('file:read'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FILE],
         summary: '获取文件缩略图',
         description:
@@ -320,7 +324,7 @@ module.exports = fp(async (fastify, options) => {
         response: {
           200: { description: '缩略图二进制内容，Content-Type 为 image/webp' }
         }
-      })
+      }
     },
     async (request, reply) => {
       const buffer = await services.thumbnail.getThumbnail({ id: request.params.id });
@@ -334,7 +338,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/thumbnails`,
     {
       onRequest: options.createAuthenticate('file:read'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FILE],
         summary: '批量获取文件缩略图',
         description:
@@ -359,7 +364,7 @@ module.exports = fp(async (fastify, options) => {
             data: str('status 为 ok 时的缩略图 data URL（data:image/webp;base64,...）')
           })
         })
-      })
+      }
     },
     async request => {
       return await services.thumbnail.getThumbnails({ ids: request.body.ids });
@@ -370,7 +375,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/file-list`,
     {
       onRequest: options.createAuthenticate('file:mange'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_LIBRARY],
         summary: '获取文件列表',
         description: '分页查询文件库，按创建时间倒序',
@@ -401,7 +407,7 @@ module.exports = fp(async (fastify, options) => {
             totalCount: num('符合条件的文件总数')
           }
         })
-      })
+      }
     },
     async request => {
       const { filter, perPage, currentPage } = Object.assign(
@@ -426,7 +432,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/replace-file`,
     {
       onRequest: options.createAuthenticate('file:mange'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_LIBRARY],
         summary: '替换文件',
         description: '用上传的新文件（multipart/form-data，字段名 file）覆盖指定文件记录的内容与文件名，文件 id 不变；未传 id 时新建文件记录。不会挂载到文件系统',
@@ -437,7 +444,7 @@ module.exports = fp(async (fastify, options) => {
           }
         },
         response: success('替换后的文件记录', fileRecord)
-      })
+      }
     },
     async request => {
       const file = await request.file();
@@ -452,7 +459,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/rename-file`,
     {
       onRequest: options.createAuthenticate('file:mange'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_LIBRARY],
         summary: '重命名文件',
         description: '修改文件记录的文件名；新文件名无扩展名时沿用原扩展名，非法字符替换为下划线',
@@ -464,7 +472,7 @@ module.exports = fp(async (fastify, options) => {
           }
         },
         response: empty('重命名成功')
-      })
+      }
     },
     async request => {
       await services.fileRecord.renameFile(request.body);
@@ -476,7 +484,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/delete-files`,
     {
       onRequest: options.createAuthenticate('file:mange'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_LIBRARY],
         summary: '删除文件',
         description: '按 uuid 删除文件记录（不删除存储中的文件实体，也不删除文件夹树中引用它的节点）',
@@ -488,7 +497,7 @@ module.exports = fp(async (fastify, options) => {
           }
         },
         response: empty('删除成功')
-      })
+      }
     },
     async request => {
       const { ids } = request.body;
@@ -501,7 +510,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/download-files`,
     {
       onRequest: options.createAuthenticate('file:mange'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_LIBRARY],
         summary: '批量下载压缩包',
         description: '将选中文件打包为 zip 并下载；无效文件会被跳过，全部无效时返回错误',
@@ -516,7 +526,7 @@ module.exports = fp(async (fastify, options) => {
         response: {
           200: { description: 'zip 压缩包文件流，Content-Type 为 application/zip，以附件形式下载' }
         }
-      })
+      }
     },
     async (request, reply) => {
       const { ids, filename } = request.body;
@@ -559,7 +569,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/folder/tree`,
     {
       onRequest: folderOnRequest('read', 'query'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FOLDER],
         summary: '获取文件夹树',
         description: '获取指定 type 的文件树；kind=folder 时仅返回文件夹节点；未传 type 时使用 defaultFolderType。文件节点会补充文件记录的 size、mimetype、filename 与时间',
@@ -573,7 +584,7 @@ module.exports = fp(async (fastify, options) => {
           }
         },
         response: success('根节点列表，子节点在 children 中', { type: 'array', items: folderTreeNode })
-      })
+      }
     },
     async request => {
       return await services.folder.getTree(request.query);
@@ -584,7 +595,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/folder/list`,
     {
       onRequest: folderOnRequest('read', 'body'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FOLDER],
         summary: '分页获取目录子节点',
         description: '按 parentId 分页列出直接子节点；文件夹优先，再按名称排序；未传 type 时使用 defaultFolderType。perPage 最大 200',
@@ -607,7 +619,7 @@ module.exports = fp(async (fastify, options) => {
             totalCount: num('直接子节点总数')
           }
         })
-      })
+      }
     },
     async request => {
       const { type, parentId, currentPage, perPage, keyword, language } = Object.assign(
@@ -633,7 +645,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/folder/mkdir`,
     {
       onRequest: getFolderAuthenticate('write'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FOLDER],
         summary: '新建文件夹',
         description: '在指定 type 下创建文件夹节点；同一文件夹下重名返回错误',
@@ -649,7 +662,7 @@ module.exports = fp(async (fastify, options) => {
           }
         },
         response: success('创建的文件夹节点', folderNode)
-      })
+      }
     },
     async request => {
       return await services.folder.mkdir(request.body);
@@ -660,7 +673,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/folder/upload`,
     {
       onRequest: getFolderAuthenticate('write'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FOLDER],
         summary: '上传文件到文件夹',
         description: '上传文件实体（multipart/form-data，字段名 file）并在 group 中创建文件节点。通过 path 定位目标目录（经 ensurePath 解析/创建；空字符串为根目录）；同目录重名时文件名自动追加 [_时间戳]',
@@ -675,7 +689,7 @@ module.exports = fp(async (fastify, options) => {
           }
         },
         response: success('创建的文件节点，file 为上传的文件记录', Object.assign({}, folderNode, { properties: Object.assign({}, folderNode.properties, { file: fileRecord }) }))
-      })
+      }
     },
     async request => {
       const file = await request.file();
@@ -696,7 +710,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/folder/remove`,
     {
       onRequest: getFolderAuthenticate('delete'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FOLDER],
         summary: '删除文件夹节点',
         description: '递归删除节点及其子孙；文件节点同步删除 file-record（linked 引用节点只删树节点，不删文件记录）',
@@ -711,7 +726,7 @@ module.exports = fp(async (fastify, options) => {
           }
         },
         response: empty('删除成功')
-      })
+      }
     },
     async request => {
       return await services.folder.remove(request.body);
@@ -722,7 +737,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/folder/move`,
     {
       onRequest: getFolderAuthenticate('write'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FOLDER],
         summary: '移动文件夹节点',
         description: '将一个或多个文件/文件夹节点移动到目标文件夹（parentId 为空表示根目录）；目标须为文件夹，目标下重名返回错误',
@@ -743,7 +759,7 @@ module.exports = fp(async (fastify, options) => {
           }
         },
         response: success('移动后的节点列表', { type: 'array', items: folderNode })
-      })
+      }
     },
     async request => {
       return await services.folder.move(request.body);
@@ -754,7 +770,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/folder/copy`,
     {
       onRequest: getFolderAuthenticate('write'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FOLDER],
         summary: '复制文件夹节点',
         description:
@@ -776,7 +793,7 @@ module.exports = fp(async (fastify, options) => {
           }
         },
         response: success('复制生成的顶层节点列表（与 ids 一一对应）', { type: 'array', items: folderNode })
-      })
+      }
     },
     async request => {
       return await services.folder.copy(request.body);
@@ -787,7 +804,8 @@ module.exports = fp(async (fastify, options) => {
     `${options.prefix}/folder/rename`,
     {
       onRequest: getFolderAuthenticate('write'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FOLDER],
         summary: '重命名文件夹节点',
         description: '重命名文件或文件夹节点；文件节点同步更新 file-record 文件名（linked 引用节点只改树节点名称）；同一文件夹下重名返回错误',
@@ -803,7 +821,7 @@ module.exports = fp(async (fastify, options) => {
           }
         },
         response: success('重命名后的节点', folderNode)
-      })
+      }
     },
     async request => {
       return await services.folder.rename(request.body);
@@ -815,7 +833,8 @@ module.exports = fp(async (fastify, options) => {
     {
       onRequest: getFolderAuthenticate('write'),
       preHandler: withDefaultFolderType('body'),
-      schema: withMcpDeny({
+      schema: {
+        'x-mcp-deny': true,
         tags: [TAG_FOLDER],
         summary: '将已有文件挂到文件夹树',
         description:
@@ -837,7 +856,7 @@ module.exports = fp(async (fastify, options) => {
           }
         },
         response: success('新挂载的文件节点列表；目标目录已挂载的文件会跳过，不出现在结果中', { type: 'array', items: folderNode })
-      })
+      }
     },
     async request => {
       return await services.folder.addFiles(request.body);
