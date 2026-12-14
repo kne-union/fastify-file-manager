@@ -18,6 +18,16 @@
 | `groupDbTableNamePrefix`    | string   | `'t_'`                               | 否  | 内部 group 表名前缀（最终表如 `t_file_manager_folder_tag`）                      |
 | `defaultFolderType`         | string   | `'admin-file-system'`                | 否  | 文件夹相关默认业务域 type（上传自动挂载、`folder/tree`、`folder/add-files` 未传 type 时使用） |
 | `getAuthenticate`           | function | `() => []`                           | 否  | 文件夹接口认证工厂，入参 `read` \| `write` \| `delete`，应在 hook 内按 `request.type` 鉴权 |
+| **一次性上传短码**               |          |                                      |    |                                                                     |
+| `uploadShorten`             | object   | 见下表                                 | 否  | 一次性上传短码配置；默认 `enabled: 'auto'`（有 `fastify.shorten` 或自定义 `sign/decode` 时启用） |
+| `uploadShorten.enabled`     | boolean \| `'auto'` | `'auto'`                    | 否  | `auto` / `true` / `false`；`true` 且无后端时插件启动失败 |
+| `uploadShorten.shortenName` | string   | `'shorten'`                          | 否  | 已注册的 fastify 装饰器名，默认读 `fastify.shorten.services` |
+| `uploadShorten.headerName`  | string   | `'x-upload-shorten'`                 | 否  | 上传时携带短码的 Header |
+| `uploadShorten.queryName`   | string   | `'shorten'`                          | 否  | 上传时携带短码的 query 名 |
+| `uploadShorten.ttlMs`       | number   | `900000` (15min)                     | 否  | 短码默认有效期（毫秒） |
+| `uploadShorten.once`        | boolean  | `true`                               | 否  | 是否一次性（核验成功即 `remove`） |
+| `uploadShorten.issueAuthenticate` | function \| array | `null`                    | 否  | 签发接口鉴权；默认 `createAuthenticate('file:write')` |
+| `uploadShorten.sign` / `decode` / `remove` | function | -                          | 否  | 自定义存储层；优先于 `fastify.shorten`。本包**不**依赖 `@kne/fastify-shorten` |
 | **缩略图**                     |          |                                      |    |                                                                     |
 | `thumbnailRoot`             | string   | `` `${root}-thumbnails` ``           | 否  | 缩略图本地缓存目录；不要放在 `root` 内（`root` 由静态文件服务公开，会绕过鉴权）               |
 | `thumbnailConcurrency`      | number   | `max(1, min(4, CPU 核数 - 1))`         | 否  | 同时生成缩略图的任务数上限                                                       |
@@ -68,6 +78,7 @@ fastify.register(require('@kne/fastify-file-manager'), {
 3. **权限控制**  
    - 扁平文件接口使用 `createAuthenticate`
    - 文件夹接口使用 `getAuthenticate(action)`，请在 hook 内读取 `request.query.type` / `request.body.type` 做域鉴权
+   - `POST /upload` 可用一次性短码代替 JWT（见「一次性上传短码」）；`uploadUrl` 等其它传文件接口不支持短码
 
 4. **文件夹节点约定**（存于内部 `file-manager-folder` group）
     - 业务域：`type`（与请求参数一致）
@@ -126,6 +137,59 @@ fastify.register(require('@kne/fastify-file-manager'), {
 
 扁平上传 `POST {prefix}/upload` / `uploadUrl`：保存成功后默认挂到 `admin-file-system` 根目录（可用 `defaultFolderType` / 请求 `type` 覆盖）；传 `path` 则按路径 `ensurePath` 后挂载（`linked: true`）。
 
+### 一次性上传短码
+
+宿主需先注册 `@kne/fastify-shorten`（或传入 `uploadShorten.sign` / `decode` / `remove`）。典型链路：JWT 调用 `upload-shorten` → 用短码直传 `upload` multipart（无需 JWT）。
+
+#### `POST {prefix}/upload-shorten`
+
+签发仅用于 `POST {prefix}/upload` 的一次性短码。
+
+##### 认证要求
+
+- 默认 `createAuthenticate('file:write')`（可用 `uploadShorten.issueAuthenticate` 改写）
+
+##### 请求 Body（均可选）
+
+| 参数 | 类型 | 描述 |
+|------|------|------|
+| `namespace` | string | 绑定命名空间；上传时须一致 |
+| `path` | string | 绑定文件夹路径；上传时须一致 |
+| `type` | string | 绑定业务域；上传时须一致 |
+| `maxBytes` | number | 允许的最大文件字节数 |
+| `expiresIn` | number | 有效秒数；不传用 `ttlMs` |
+| `once` | boolean | 是否一次性；默认 true |
+
+##### 响应字段
+
+`shorten`、`headerName`（默认 `x-upload-shorten`）、`queryName`（默认 `shorten`）、`expiresAt`、`action`（固定 `upload`）、`once`
+
+##### MCP schema（`@kne/fastify-mcp`）
+
+- `x-mcp-scenarios`: `['文件上传']`
+- `x-mcp-confirm`: `false`
+
+##### 请求示例
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer <JWT_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"path":"docs/inbox","once":true}' \
+  "http://localhost:3000/api/v1/static/upload-shorten"
+```
+
+#### MCP 字段约定
+
+相关路由在 OpenAPI / Fastify `schema` 上声明：
+
+| 路由 | `x-mcp-scenarios` | `x-mcp-confirm` |
+|------|-------------------|-----------------|
+| `POST {prefix}/upload-shorten` | `['文件上传']` | `false` |
+| `POST {prefix}/upload` | `['文件上传']` | `true` |
+
+二进制 multipart **不要**指望通用 `call_api` 传文件；Agent 应 `call_api` 签发短码后由客户端直传 multipart，或宿主用 `registerExtraTools`。
+
 ### 文件上传接口
 
 #### `POST /api/v1/static/upload`
@@ -134,8 +198,8 @@ fastify.register(require('@kne/fastify-file-manager'), {
 
 ##### 认证要求
 
-- 需要 `file:write` 权限
-- 通过 JWT 认证
+- 需要 `file:write` 权限，通过 JWT 认证；**或**
+- 携带一次性上传短码：Header `x-upload-shorten` 或 query `shorten`（需先调用 `upload-shorten`）
 
 ##### 请求参数
 
@@ -145,9 +209,15 @@ fastify.register(require('@kne/fastify-file-manager'), {
 | path      | query / form | string | 否  | 文件系统文件夹路径（如 `a/b/c`）；**未传则挂到根目录**；路径不存在则逐级创建 | `docs/inbox` |
 | type      | query / form | string | 否  | 文件系统业务域，默认 `admin-file-system` | `admin-file-system` |
 | language  | query / form | string | 否  | 语言 | `zh-CN` |
+| shorten   | query | string | 否  | 一次性上传短码（也可用 Header `x-upload-shorten`） | - |
 | file      | body  | file   | 是  | 要上传的文件   | -              |
 
 上传成功后会自动以 `linked` 节点挂到文件系统，响应额外返回 `folder`。
+
+##### MCP schema（`@kne/fastify-mcp`）
+
+- `x-mcp-scenarios`: `['文件上传']`
+- `x-mcp-confirm`: `true`
 
 ##### 请求示例
 
@@ -167,13 +237,28 @@ curl -X POST \
   "http://localhost:3000/api/v1/static/upload?path=docs/inbox&type=admin-file-system"
 ```
 
+使用一次性短码（无需 JWT）：
+
+```bash
+curl -X POST \
+  -H "x-upload-shorten: <SHORTEN>" \
+  -F "file=@report.pdf" \
+  "http://localhost:3000/api/v1/static/upload?path=docs/inbox"
+
+# 或 query
+curl -X POST \
+  -F "file=@report.pdf" \
+  "http://localhost:3000/api/v1/static/upload?shorten=<SHORTEN>&path=docs/inbox"
+```
+
 ##### 响应状态码
 
 | 状态码 | 描述        |
 |-----|-----------|
 | 200 | 文件上传成功    |
 | 400 | 无效请求或缺少文件 |
-| 401 | 未授权访问     |
+| 401 | 未授权访问 / 短码无效 |
+| 403 | 短码绑定字段不匹配 |
 | 413 | 文件大小超过限制  |
 | 500 | 服务器错误     |
 

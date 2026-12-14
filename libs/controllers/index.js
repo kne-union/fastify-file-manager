@@ -1,5 +1,5 @@
 const fp = require('fastify-plugin');
-const { str, num, obj, list, success, empty, fileRecordProperties, fileRecord, folderNode, folderTreeNode } = require('../schema/response');
+const { str, num, any, obj, list, success, empty, fileRecordProperties, fileRecord, folderNode, folderTreeNode } = require('../schema/response');
 
 const DEFAULT_FOLDER_TYPE = 'admin-file-system';
 
@@ -61,16 +61,76 @@ const attachUploadedRecord = async ({ services, record, path, type, language }) 
 module.exports = fp(async (fastify, options) => {
   const { services } = fastify.fileManager;
   const defaultFolderType = options.defaultFolderType || DEFAULT_FOLDER_TYPE;
+  const uploadShortenSvc = services.uploadShorten;
+  const uploadShortenCfg = uploadShortenSvc?.config?.() || {};
+  const uploadAuth = uploadShortenSvc?.authenticateOrFallback
+    ? uploadShortenSvc.authenticateOrFallback({
+        fallbackAuthenticate: options.createAuthenticate('file:write')
+      })
+    : options.createAuthenticate('file:write');
+
+  if (uploadShortenSvc?.enabled?.()) {
+    const issueAuthenticate =
+      uploadShortenCfg.issueAuthenticate != null
+        ? uploadShortenCfg.issueAuthenticate
+        : options.createAuthenticate('file:write');
+    fastify.post(
+      `${options.prefix}/upload-shorten`,
+      {
+        onRequest: issueAuthenticate,
+        schema: {
+          tags: [TAG_FILE],
+          'x-mcp-scenarios': ['文件上传'],
+          'x-mcp-confirm': false,
+          summary: '签发一次性上传短码',
+          description:
+            '签发仅用于 POST /upload 的一次性短码（默认依赖已注册的 fastify.shorten）。调用方随后用 Header x-upload-shorten 或 query.shorten 携带短码上传，无需再带 JWT。once 默认 true，核验成功即作废。二进制文件请用短码直传 multipart，不要指望通用 call_api 传文件流。',
+          body: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              namespace: { type: 'string', description: '绑定命名空间；上传时须一致' },
+              path: {
+                type: 'string',
+                description: '绑定文件系统路径；上传时须一致（空字符串表示根目录）'
+              },
+              type: { type: 'string', description: '绑定文件系统业务域 type；上传时须一致' },
+              maxBytes: { type: 'number', description: '允许的最大文件字节数' },
+              expiresIn: { type: 'number', description: '有效秒数；不传则用插件默认 ttlMs' },
+              once: { type: 'boolean', description: '是否一次性；默认 true' }
+            }
+          },
+          response: success('签发结果', {
+            type: 'object',
+            additionalProperties: true,
+            properties: {
+              shorten: str('上传短码'),
+              headerName: str('携带短码的 Header 名，默认 x-upload-shorten'),
+              queryName: str('携带短码的 query 名，默认 shorten'),
+              expiresAt: any('过期时间戳（毫秒）'),
+              action: str('固定为 upload'),
+              once: { type: 'boolean', description: '是否一次性' }
+            }
+          })
+        }
+      },
+      async request => {
+        return await uploadShortenSvc.issue(request.body || {});
+      }
+    );
+  }
 
   fastify.post(
     `${options.prefix}/upload`,
     {
-      onRequest: options.createAuthenticate('file:write'),
+      onRequest: uploadAuth,
       schema: {
         tags: [TAG_FILE],
+        'x-mcp-scenarios': ['文件上传'],
+        'x-mcp-confirm': true,
         summary: '上传文件',
         description:
-          '上传单个文件到服务器或配置的存储服务。保存成功后自动挂到文件系统（默认 type=admin-file-system，未传 path 时挂到根目录；传 path 则按路径创建并挂载）。请求为 multipart/form-data，文件字段名为 file；path、type、language 也可作为表单字段传入（query 优先）',
+          '上传单个文件到服务器或配置的存储服务。保存成功后自动挂到文件系统（默认 type=admin-file-system，未传 path 时挂到根目录；传 path 则按路径创建并挂载）。请求为 multipart/form-data，文件字段名为 file；path、type、language 也可作为表单字段传入（query 优先）。可通过 Header x-upload-shorten 或 query.shorten 使用一次性上传短码代替 JWT（需先调用 upload-shorten）。二进制 multipart 勿指望通用 call_api 传文件。',
         query: {
           type: 'object',
           properties: {
@@ -83,7 +143,11 @@ module.exports = fp(async (fastify, options) => {
               type: 'string',
               description: '文件系统业务域 type，默认 admin-file-system'
             },
-            language: { type: 'string', description: '语言' }
+            language: { type: 'string', description: '语言' },
+            shorten: {
+              type: 'string',
+              description: '一次性上传短码（也可放在 Header x-upload-shorten）'
+            }
           }
         },
         response: uploadedRecord('上传后的文件记录，挂载到文件系统时带 folder')
@@ -94,11 +158,35 @@ module.exports = fp(async (fastify, options) => {
       if (!file) {
         throw new Error('不能获取到上传文件');
       }
+      const namespace = request.query.namespace || options.namespace;
+      const { path, type, language } = pickUploadFolderParams(request, file, defaultFolderType);
+      if (request.uploadShorten && uploadShortenSvc?.assertBindings) {
+        uploadShortenSvc.assertBindings({
+          payload: request.uploadShorten,
+          namespace,
+          path,
+          type,
+          size: null
+        });
+      }
       const record = await services.fileRecord.uploadToFileSystem({
         file,
-        namespace: request.query.namespace || options.namespace
+        namespace
       });
-      const { path, type, language } = pickUploadFolderParams(request, file, defaultFolderType);
+      if (request.uploadShorten && uploadShortenSvc?.assertBindings) {
+        try {
+          uploadShortenSvc.assertBindings({
+            payload: request.uploadShorten,
+            namespace,
+            path,
+            type,
+            size: record.size
+          });
+        } catch (error) {
+          await services.fileRecord.deleteFiles({ ids: [record.id || record.uuid] }).catch(() => {});
+          throw error;
+        }
+      }
       const folder = await attachUploadedRecord({ services, record, path, type, language });
       return folder ? Object.assign({}, record, { folder }) : record;
     }

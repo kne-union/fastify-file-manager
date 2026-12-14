@@ -4,12 +4,13 @@ const createTestApp = require('./helper');
 const testBuffer = Buffer.from('folder-upload-content');
 
 describe('folder services', () => {
-  let app, services, tmpDir, close;
+  let app, services, groupServices, tmpDir, close;
 
   beforeEach(async () => {
     const testApp = await createTestApp();
     app = testApp.app;
     services = testApp.services;
+    groupServices = testApp.groupServices;
     tmpDir = testApp.tmpDir;
     close = testApp.close;
   });
@@ -527,5 +528,204 @@ describe('folder services', () => {
     });
     assert.equal(httpRes.statusCode, 200);
     assert.equal(httpRes.json()[0].children.length, 1);
+  });
+
+  describe('error and edge paths', () => {
+    it('rejects missing type / name / file / ids on core APIs', async () => {
+      await assert.rejects(() => services.folder.getTree({}), /必须传入类型/);
+      await assert.rejects(() => services.folder.getList({}), /必须传入类型/);
+      await assert.rejects(() => services.folder.mkdir({ name: 'x' }), /必须传入类型/);
+      await assert.rejects(() => services.folder.mkdir({ type: 'fs-err' }), /必须传入文件夹名称/);
+      await assert.rejects(() => services.folder.upload({ type: 'fs-err' }), /不能获取到上传文件/);
+      await assert.rejects(() => services.folder.upload({ file: { filename: 'a.txt', buffer: testBuffer } }), /必须传入类型/);
+      await assert.rejects(() => services.folder.remove({ id: '1' }), /必须传入类型/);
+      await assert.rejects(() => services.folder.remove({ type: 'fs-err' }), /必须传入节点 id/);
+      await assert.rejects(() => services.folder.remove({ type: 'fs-err', id: '999999999' }), /节点不存在/);
+      await assert.rejects(() => services.folder.move({ ids: ['1'] }), /必须传入类型/);
+      await assert.rejects(() => services.folder.move({ type: 'fs-err', ids: [] }), /必须传入节点 id/);
+      await assert.rejects(() => services.folder.copy({ ids: ['1'] }), /必须传入类型/);
+      await assert.rejects(() => services.folder.copy({ type: 'fs-err' }), /必须传入节点 id/);
+      await assert.rejects(() => services.folder.rename({ id: '1', name: 'n' }), /必须传入类型/);
+      await assert.rejects(() => services.folder.rename({ type: 'fs-err', name: 'n' }), /必须传入节点 id/);
+      await assert.rejects(() => services.folder.rename({ type: 'fs-err', id: '1' }), /必须传入名称/);
+      await assert.rejects(() => services.folder.rename({ type: 'fs-err', id: '999999999', name: 'n' }), /节点不存在/);
+      await assert.rejects(() => services.folder.ensurePath({ path: 'a/b' }), /必须传入类型/);
+      await assert.rejects(() => services.folder.attachRecord({ record: { filename: 'a.txt' } }), /必须传入类型/);
+      await assert.rejects(() => services.folder.attachRecord({ type: 'fs-err' }), /必须传入文件记录/);
+      await assert.rejects(() => services.folder.addFiles({ ids: ['1'] }), /必须传入类型/);
+      await assert.rejects(() => services.folder.addFiles({ type: 'fs-err', ids: [] }), /必须传入文件 id/);
+    });
+
+    it('move/copy reject missing target, non-folder target, and missing source', async () => {
+      const type = 'fs-move-err';
+      const folder = await services.folder.mkdir({ type, name: 'Dir' });
+      const uploaded = await services.folder.upload({
+        type,
+        path: 'Dir',
+        file: { filename: 'f.txt', mimetype: 'text/plain', encoding: 'utf-8', buffer: testBuffer }
+      });
+
+      await assert.rejects(
+        () => services.folder.move({ type, ids: [uploaded.id], parentId: '999999999' }),
+        /目标文件夹不存在/
+      );
+      await assert.rejects(
+        () => services.folder.move({ type, ids: [folder.id], parentId: uploaded.id }),
+        /只能移动到文件夹/
+      );
+      await assert.rejects(
+        () => services.folder.move({ type, ids: ['999999999'], parentId: folder.id }),
+        /节点不存在/
+      );
+
+      await assert.rejects(
+        () => services.folder.copy({ type, ids: [uploaded.id], parentId: '999999999' }),
+        /目标文件夹不存在/
+      );
+      await assert.rejects(
+        () => services.folder.copy({ type, ids: [folder.id], parentId: uploaded.id }),
+        /只能复制到文件夹/
+      );
+      await assert.rejects(
+        () => services.folder.copy({ type, ids: ['999999999'], parentId: folder.id }),
+        /节点不存在/
+      );
+    });
+
+    it('copy rejects file node without fileId', async () => {
+      const type = 'fs-copy-nofileid';
+      const folder = await services.folder.mkdir({ type, name: 'Dest' });
+      const brokenTag = await groupServices.save({
+        type,
+        name: 'broken.txt',
+        options: { kind: 'file' }
+      });
+      const broken = typeof brokenTag.get === 'function' ? brokenTag.get({ plain: true }) : brokenTag;
+      await assert.rejects(
+        () => services.folder.copy({ type, ids: [broken.id], parentId: folder.id }),
+        /文件节点缺少 fileId/
+      );
+    });
+
+    it('mkdir rejects duplicate sibling name; rename linked file skips fileRecord', async () => {
+      const type = 'fs-mkdir-rename-linked';
+      const folder = await services.folder.mkdir({ type, name: 'Root' });
+      await assert.rejects(() => services.folder.mkdir({ type, name: 'Root' }), /已存在同名/);
+
+      const file = await services.fileRecord.uploadToFileSystem({
+        file: {
+          filename: 'linked.txt',
+          mimetype: 'text/plain',
+          encoding: 'utf-8',
+          buffer: Buffer.from('linked')
+        }
+      });
+      const [node] = await services.folder.addFiles({
+        type,
+        parentId: folder.id,
+        ids: [file.id]
+      });
+      assert.equal(node.options.linked, true);
+
+      const renamed = await services.folder.rename({
+        type,
+        id: node.id,
+        name: 'display-only.txt'
+      });
+      assert.equal(renamed.name, 'display-only.txt');
+      const record = await services.fileRecord.getFileInstance({ id: file.id });
+      assert.equal(record.filename, 'linked.txt');
+    });
+
+    it('attachRecord/addFiles reject bad parent and return null when already mounted', async () => {
+      const type = 'fs-attach-err';
+      const folder = await services.folder.mkdir({ type, name: 'Box' });
+      const fileNode = await services.folder.upload({
+        type,
+        path: 'Box',
+        file: { filename: 'once.txt', mimetype: 'text/plain', encoding: 'utf-8', buffer: testBuffer }
+      });
+      const record = await services.fileRecord.getFileInstance({ id: fileNode.options.fileId });
+
+      await assert.rejects(
+        () => services.folder.attachRecord({ type, parentId: '999999999', record }),
+        /目标文件夹不存在/
+      );
+      await assert.rejects(
+        () => services.folder.attachRecord({ type, parentId: fileNode.id, record }),
+        /只能加入到文件夹/
+      );
+
+      const again = await services.folder.attachRecord({
+        type,
+        parentId: folder.id,
+        record,
+        linked: true
+      });
+      assert.equal(again, null);
+
+      await assert.rejects(
+        () => services.folder.addFiles({ type, parentId: '999999999', ids: [record.id] }),
+        /目标文件夹不存在/
+      );
+      await assert.rejects(
+        () => services.folder.addFiles({ type, parentId: fileNode.id, ids: [record.id] }),
+        /只能加入到文件夹/
+      );
+    });
+
+    it('ensurePath rejects when path segment collides with a file', async () => {
+      const type = 'fs-path-conflict';
+      await services.folder.upload({
+        type,
+        path: '',
+        file: { filename: 'NotDir', mimetype: 'text/plain', encoding: 'utf-8', buffer: testBuffer }
+      });
+      await assert.rejects(() => services.folder.ensurePath({ type, path: 'NotDir/child' }), /不是文件夹/);
+    });
+
+    it('rename updates file record for non-linked file and tolerates missing file record', async () => {
+      const type = 'fs-rename-edge';
+      const folder = await services.folder.mkdir({ type, name: 'Docs' });
+      const uploaded = await services.folder.upload({
+        type,
+        path: 'Docs',
+        file: { filename: 'old.txt', mimetype: 'text/plain', encoding: 'utf-8', buffer: testBuffer }
+      });
+
+      const renamed = await services.folder.rename({
+        type,
+        id: uploaded.id,
+        name: 'new.txt'
+      });
+      assert.equal(renamed.name, 'new.txt');
+      const file = await services.fileRecord.getFileInstance({ id: uploaded.options.fileId });
+      assert.equal(file.filename, 'new.txt');
+
+      await services.fileRecord.deleteFiles({ ids: [uploaded.options.fileId] });
+      const renamedAgain = await services.folder.rename({
+        type,
+        id: uploaded.id,
+        name: 'still-ok.txt'
+      });
+      assert.equal(renamedAgain.name, 'still-ok.txt');
+
+      // 文件记录缺失时 tree 仍返回节点
+      const tree = await services.folder.getTree({ type });
+      const docs = tree.find(n => n.id === folder.id);
+      assert.ok(docs);
+      const child = docs.children.find(n => n.id === uploaded.id);
+      assert.ok(child);
+      assert.equal(child.name, 'still-ok.txt');
+    });
+
+    it('enableFolder=false skips folder service registration', async () => {
+      const testApp = await createTestApp({ enableFolder: false });
+      try {
+        assert.equal(testApp.services.folder, undefined);
+      } finally {
+        await testApp.close();
+      }
+    });
   });
 });
