@@ -65,20 +65,12 @@ module.exports = fp(
     await fs.ensureDir(options.thumbnailRoot);
 
     if (options.enableFolder !== false) {
-      const denyGroupHttp = () => [
-        async () => {
-          const err = new Error('Forbidden');
-          err.statusCode = 403;
-          throw err;
-        }
-      ];
       await fastify.register(require('@kne/fastify-group'), {
         name: options.groupName,
         // 表名 = prefix + snakeCase(name + Model)，默认 t_ + file_manager_folder_tag
         dbTableNamePrefix: options.groupDbTableNamePrefix || 't_',
-        // 仅使用 group 的 models/services；HTTP API 一律 403，业务走 folder/*
-        prefix: options.groupPrefix || `${options.prefix}/folder-group`,
-        getAuthenticate: denyGroupHttp
+        // 仅使用 group 的 models/services；不注册 HTTP（业务走 folder/*）
+        registerHttp: false
       });
     }
 
