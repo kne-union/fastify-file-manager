@@ -84,7 +84,7 @@ module.exports = fp(async (fastify, options) => {
           'x-mcp-confirm': false,
           summary: '签发一次性上传短码',
           description:
-            '签发仅用于 POST /upload 的一次性短码（默认依赖已注册的 fastify.shorten）。调用方随后用 Header x-upload-shorten 或 query.shorten 携带短码上传，无需再带 JWT。once 默认 true，核验成功即作废。二进制文件请用短码直传 multipart，不要指望通用 call_api 传文件流。',
+            '签发仅用于 POST /upload 的一次性短码。调用方随后用 Header x-upload-shorten 或 query.shorten 携带短码上传，无需再带 JWT。once 默认 true，核验成功即作废。二进制文件请用短码直传 multipart，不要指望通用 call_api 传文件流。',
           body: {
             type: 'object',
             additionalProperties: false,

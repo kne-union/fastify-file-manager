@@ -176,7 +176,7 @@ fastify.register(require('@kne/fastify-file-manager'), {
 
 #### 一次性上传短码
 
-无需宿主强绑 `@kne/fastify-shorten`：有宿主 `fastify.shorten`（或 `shortenName`）则复用；否则插件用内部名 `file-manager-upload-shorten` 自注册一份。也可传入 `uploadShorten.sign` / `decode` / `remove`。典型链路：鉴权后 `POST upload-shorten` → 短码直传 `upload` multipart。
+无需宿主强绑 `@kne/fastify-shorten`：有宿主 `fastify.shorten`（或 `shortenName`）则复用；否则插件用内部名 `file-manager-upload-shorten` 自注册一份（`enableHttp: false`，只用作签发后端，不挂 shorten HTTP）。也可传入 `uploadShorten.sign` / `decode` / `remove`。典型链路：鉴权后 `POST upload-shorten` → 短码直传 `upload` multipart。
 
 ##### `POST {prefix}/upload-shorten`
 

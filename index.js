@@ -109,7 +109,9 @@ module.exports = fp(
       if (!fastify.hasDecorator(internalName)) {
         await fastify.register(require('@kne/fastify-shorten'), {
           name: internalName,
-          dbTableNamePrefix: uploadShorten.dbTableNamePrefix || 't_file_manager_upload_shorten_'
+          dbTableNamePrefix: uploadShorten.dbTableNamePrefix || 't_file_manager_upload_shorten_',
+          // 仅用 services；不挂 shorten HTTP（@kne/fastify-shorten >= 1.0.17）
+          enableHttp: false
         });
       }
       uploadShorten.shortenName = internalName;

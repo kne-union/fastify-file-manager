@@ -163,6 +163,12 @@ describe('upload shorten', () => {
       assert.equal(issue.statusCode, 200);
       const issued = issue.json();
       assert.ok(issued.shorten);
+      // 内部自注册 enableHttp:false，不暴露 shorten 自带 HTTP
+      const shortenHttp = await app.inject({
+        method: 'GET',
+        url: `/s/${encodeURIComponent(issued.shorten)}`
+      });
+      assert.equal(shortenHttp.statusCode, 404);
 
       const upload = await app.inject({
         method: 'POST',
