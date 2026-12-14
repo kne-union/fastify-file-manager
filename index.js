@@ -32,10 +32,12 @@ module.exports = fp(
         getAuthenticate: () => {
           return [];
         },
-        // 一次性上传短码：默认 auto（有 fastify.shorten 或自定义 sign/decode 时启用）
+        // 一次性上传短码：优先宿主 shorten / 自定义 sign；否则内部自注册 file-manager-upload-shorten
         uploadShorten: {
           enabled: 'auto',
           shortenName: 'shorten',
+          internalShortenName: 'file-manager-upload-shorten',
+          dbTableNamePrefix: 't_file_manager_upload_shorten_',
           headerName: 'x-upload-shorten',
           queryName: 'shorten',
           ttlMs: 15 * 60 * 1000,
@@ -79,6 +81,40 @@ module.exports = fp(
         getAuthenticate: denyGroupHttp
       });
     }
+
+    const uploadShorten = Object.assign(
+      {
+        enabled: 'auto',
+        shortenName: 'shorten',
+        internalShortenName: 'file-manager-upload-shorten',
+        dbTableNamePrefix: 't_file_manager_upload_shorten_',
+        headerName: 'x-upload-shorten',
+        queryName: 'shorten',
+        ttlMs: 15 * 60 * 1000,
+        once: true,
+        issueAuthenticate: null
+      },
+      options.uploadShorten || {}
+    );
+    const hasCustomUploadShorten =
+      typeof uploadShorten.sign === 'function' && typeof uploadShorten.decode === 'function';
+    const hostShortenName = uploadShorten.shortenName || 'shorten';
+    const hasHostShorten =
+      !hasCustomUploadShorten &&
+      fastify.hasDecorator(hostShortenName) &&
+      fastify[hostShortenName]?.services?.sign &&
+      fastify[hostShortenName]?.services?.decode;
+    if (!hasCustomUploadShorten && !hasHostShorten && uploadShorten.enabled !== false) {
+      const internalName = uploadShorten.internalShortenName || 'file-manager-upload-shorten';
+      if (!fastify.hasDecorator(internalName)) {
+        await fastify.register(require('@kne/fastify-shorten'), {
+          name: internalName,
+          dbTableNamePrefix: uploadShorten.dbTableNamePrefix || 't_file_manager_upload_shorten_'
+        });
+      }
+      uploadShorten.shortenName = internalName;
+    }
+    options.uploadShorten = uploadShorten;
 
     fastify.register(require('@fastify/multipart'), options.multipart);
     fastify.register(require('@kne/fastify-namespace'), {

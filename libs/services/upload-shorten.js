@@ -61,7 +61,7 @@ module.exports = fp(async (fastify, fastifyOptions) => {
   const backend = resolveBackend(fastify, uploadShorten);
   if (uploadShorten.enabled === true && !backend) {
     throw new Error(
-      'uploadShorten.enabled=true 但未找到签发后端：请先注册 fastify.shorten（或 options.uploadShorten.shortenName），或传入自定义 sign/decode/remove'
+      'uploadShorten.enabled=true 但未找到签发后端：宿主未提供 fastify.shorten / 自定义 sign/decode，且内部 shorten 未就绪'
     );
   }
 

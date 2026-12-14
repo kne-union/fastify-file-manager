@@ -146,11 +146,43 @@ describe('upload shorten', () => {
     }
   });
 
-  it('does not register upload-shorten when backend missing and enabled=auto', async () => {
+  it('auto-registers internal shorten when host shorten missing', async () => {
     const { app, close } = await createTestApp({
       uploadShorten: { enabled: 'auto' }
     });
     try {
+      assert.equal(app.hasDecorator('shorten'), false);
+      assert.ok(app.hasDecorator('file-manager-upload-shorten'));
+      assert.ok(app['file-manager-upload-shorten']?.services?.sign);
+
+      const issue = await app.inject({
+        method: 'POST',
+        url: '/api/v3/static/upload-shorten',
+        payload: {}
+      });
+      assert.equal(issue.statusCode, 200);
+      const issued = issue.json();
+      assert.ok(issued.shorten);
+
+      const upload = await app.inject({
+        method: 'POST',
+        url: `/api/v3/static/upload?shorten=${encodeURIComponent(issued.shorten)}`,
+        payload: makeMultipart('internal-shorten.txt', 'ok'),
+        headers: { 'content-type': 'multipart/form-data; boundary=boundary' }
+      });
+      assert.equal(upload.statusCode, 200);
+      assert.equal(upload.json().filename, 'internal-shorten.txt');
+    } finally {
+      await close();
+    }
+  });
+
+  it('does not register upload-shorten when enabled=false', async () => {
+    const { app, close } = await createTestApp({
+      uploadShorten: { enabled: false }
+    });
+    try {
+      assert.equal(app.hasDecorator('file-manager-upload-shorten'), false);
       const issue = await app.inject({
         method: 'POST',
         url: '/api/v3/static/upload-shorten',
@@ -203,11 +235,23 @@ describe('upload shorten', () => {
     }
   });
 
-  it('throws when enabled=true without sign/decode backend', async () => {
-    await assert.rejects(
-      () => createTestApp({ uploadShorten: { enabled: true } }),
-      /uploadShorten\.enabled=true/
-    );
+  it('enabled=true without host shorten still boots via internal name', async () => {
+    const { app, close } = await createTestApp({
+      uploadShorten: { enabled: true }
+    });
+    try {
+      assert.equal(app.hasDecorator('shorten'), false);
+      assert.ok(app.hasDecorator('file-manager-upload-shorten'));
+      const issue = await app.inject({
+        method: 'POST',
+        url: '/api/v3/static/upload-shorten',
+        payload: {}
+      });
+      assert.equal(issue.statusCode, 200);
+      assert.ok(issue.json().shorten);
+    } finally {
+      await close();
+    }
   });
 
   it('uses fastify.shorten decorator when custom sign is absent', async () => {

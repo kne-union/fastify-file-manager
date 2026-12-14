@@ -54,15 +54,17 @@ Fastify File Manager 是一个基于 Fastify 框架构建的高性能文件管�
 | `defaultFolderType`         | string   | `'admin-file-system'`                | 否  | 文件夹相关默认业务域 type（上传自动挂载、`folder/tree`、`folder/add-files` 未传 type 时使用） |
 | `getAuthenticate`           | function | `() => []`                           | 否  | 文件夹接口认证工厂，入参 `read` \| `write` \| `delete`，应在 hook 内按 `request.type` 鉴权 |
 | **一次性上传短码**               |          |                                      |    |                                                                     |
-| `uploadShorten`             | object   | 见下表                                 | 否  | 一次性上传短码配置；默认 `enabled: 'auto'`（有 `fastify.shorten` 或自定义 `sign/decode` 时启用） |
-| `uploadShorten.enabled`     | boolean \| `'auto'` | `'auto'`                    | 否  | `auto` / `true` / `false`；`true` 且无后端时插件启动失败 |
-| `uploadShorten.shortenName` | string   | `'shorten'`                          | 否  | 已注册的 fastify 装饰器名，默认读 `fastify.shorten.services` |
+| `uploadShorten`             | object   | 见下表                                 | 否  | 一次性上传短码；优先自定义 `sign/decode`，其次宿主 `shortenName`，否则内部自注册 |
+| `uploadShorten.enabled`     | boolean \| `'auto'` | `'auto'`                    | 否  | `auto` / `true` / `false`；`false` 时关闭且不自注册 |
+| `uploadShorten.shortenName` | string   | `'shorten'`                          | 否  | 优先复用的宿主装饰器名；自注册成功后会被改成 `internalShortenName` |
+| `uploadShorten.internalShortenName` | string | `'file-manager-upload-shorten'` | 否 | 宿主无 shorten 时内部注册的 `@kne/fastify-shorten` 名（不占 `shorten`） |
+| `uploadShorten.dbTableNamePrefix` | string | `'t_file_manager_upload_shorten_'` | 否 | 内部自注册 shorten 的表名前缀 |
 | `uploadShorten.headerName`  | string   | `'x-upload-shorten'`                 | 否  | 上传时携带短码的 Header |
 | `uploadShorten.queryName`   | string   | `'shorten'`                          | 否  | 上传时携带短码的 query 名 |
 | `uploadShorten.ttlMs`       | number   | `900000` (15min)                     | 否  | 短码默认有效期（毫秒） |
 | `uploadShorten.once`        | boolean  | `true`                               | 否  | 是否一次性（核验成功即 `remove`） |
 | `uploadShorten.issueAuthenticate` | function \| array | `null`                    | 否  | 签发接口鉴权；默认 `createAuthenticate('file:write')` |
-| `uploadShorten.sign` / `decode` / `remove` | function | -                          | 否  | 自定义存储层；优先于 `fastify.shorten`。本包**不**依赖 `@kne/fastify-shorten` |
+| `uploadShorten.sign` / `decode` / `remove` | function | -                          | 否  | 自定义存储层；优先于宿主/内部 shorten |
 | **缩略图**                     |          |                                      |    |                                                                     |
 | `thumbnailRoot`             | string   | `` `${root}-thumbnails` ``           | 否  | 缩略图本地缓存目录；不要放在 `root` 内（`root` 由静态文件服务公开，会绕过鉴权）               |
 | `thumbnailConcurrency`      | number   | `max(1, min(4, CPU 核数 - 1))`         | 否  | 同时生成缩略图的任务数上限                                                       |
@@ -174,7 +176,7 @@ fastify.register(require('@kne/fastify-file-manager'), {
 
 #### 一次性上传短码
 
-宿主需先注册 `@kne/fastify-shorten`（或传入 `uploadShorten.sign` / `decode` / `remove`）。典型链路：JWT 调用 `upload-shorten` → 用短码直传 `upload` multipart（无需 JWT）。
+无需宿主强绑 `@kne/fastify-shorten`：有宿主 `fastify.shorten`（或 `shortenName`）则复用；否则插件用内部名 `file-manager-upload-shorten` 自注册一份。也可传入 `uploadShorten.sign` / `decode` / `remove`。典型链路：鉴权后 `POST upload-shorten` → 短码直传 `upload` multipart。
 
 ##### `POST {prefix}/upload-shorten`
 
