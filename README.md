@@ -21,6 +21,7 @@ Fastify File Manager 是一个基于 Fastify 框架构建的高性能文件管�
 - 🚀 **高性能文件处理**：基于 Fastify 的轻量级架构
 - 🔒 **安全认证**：集成 JWT 认证和权限控制
 - 📁 **多存储支持**：可配置本地存储或云存储
+- ☁️ **浏览器直传**：签发带大小与类型约束的 OSS / COS / S3 上传票据，文件字节不经过服务端。超过阈值时用对应 SDK 分片；配合 `@kne/cloud-upload`
 - 🏷️ **文件分类**：通过命名空间(namespace)组织文件
 - 📂 **文件夹系统**：插件内部注册 `@kne/fastify-group`（命名空间 `file-manager-folder`），提供树形目录（`type` 域隔离，`options.kind` 区分文件/文件夹）
 - 📊 **元数据管理**：记录文件大小、类型、上传时间等信息
@@ -46,6 +47,16 @@ Fastify File Manager 是一个基于 Fastify 框架构建的高性能文件管�
 | `static`                    | object   | `{}`                                 | 否  | 透传[@fastify/static](https://github.com/fastify/fastify-static)的所有配置 |
 | **适配器配置**                   |          |                                      |    |                                                                     |
 | `ossAdapter`                | function | `() => {}`                           | 否  | OSS适配器工厂函数，需返回OSS配置对象                                               |
+| `directUpload`              | object   | -                                    | 否  | 浏览器直传。未设置 `provider` 且未传 `plugin` 时不注册路由                              |
+| `directUpload.provider`     | string   | -                                    | 否  | `oss`、`cos` 或 `s3`，只动态加载对应的 Node SDK                                      |
+| `directUpload.expiresIn`    | number   | `900`                                | 否  | 上传策略有效秒数                                                                  |
+| `directUpload.maxBytes`     | number   | `multipart.limits.fileSize`          | 否  | 签发时允许的最大字节数                                                             |
+| `directUpload.allowedMimeTypes` | string[] | `[]`                             | 否  | 非空时只允许这些 MIME。空数组不限制类型                                                |
+| `directUpload.allowedExtensions` | string[] | `[]`                            | 否  | 非空时只允许这些扩展名                                                             |
+| `directUpload.partSize`         | number   | `8388608` (8MB)                  | 否  | 分片大小。小于 5MB 时按 8MB。S3 单片最小 5MB                                          |
+| `directUpload.multipartThreshold` | number | `104857600` (100MB)            | 否  | 文件大于该值时走 SDK 分片。小于 `partSize` 时提升到 `partSize`                         |
+| `directUpload.oss` / `cos` / `s3` | object | -                              | 否  | 当前 provider 的 `region`、`accessKeyId`、`accessKeySecret`、`bucket`、`baseDir`。分片时 OSS、S3 还要 `roleArn`；COS 的 bucket 以 APPID 结尾 |
+| `directUpload.plugin`       | object   | -                                    | 否  | 自定义插件。提供 `issueToken`、`statObject`、`deleteObject` 时优先于 `provider`         |
 | `createAuthenticate`        | function | `() => []`                           | 否  | 扁平文件接口认证中间件工厂（`file:read` / `file:write` / `file:mange`）              |
 | `enableFolder`              | boolean  | `true`                               | 否  | 是否启用文件夹能力（插件内部自动注册 `@kne/fastify-group`）                           |
 | `groupName`                 | string   | `'file-manager-folder'`              | 否  | 内部 fastify-group 命名空间名（挂在 `fastify[groupName]`）                      |
@@ -176,7 +187,9 @@ fastify.register(require('@kne/fastify-file-manager'), {
 
 #### 一次性上传短码
 
-无需宿主强绑 `@kne/fastify-shorten`：有宿主 `fastify.shorten`（或 `shortenName`）则复用；否则插件用内部名 `file-manager-upload-shorten` 自注册一份（`enableHttp: false`，只用作签发后端，不挂 shorten HTTP）。也可传入 `uploadShorten.sign` / `decode` / `remove`。典型链路：鉴权后 `POST upload-shorten` → 短码直传 `upload` multipart。
+无需宿主强绑 `@kne/fastify-shorten`：有宿主 `fastify.shorten`（或 `shortenName`）则复用；否则插件用内部名 `file-manager-upload-shorten` 自注册一份（`enableHttp: false`，只用作签发后端，不挂 shorten HTTP）。也可传入 `uploadShorten.sign` / `decode` / `remove`。上传短码和浏览器直传票据共用这份后端。典型链路：鉴权后 `POST upload-shorten` → 短码直传 `upload` multipart。
+
+要复用宿主 shorten，必须在本插件之前 `register`。本插件执行时若还看不到 `fastify.shorten.services.sign`，会自注册一份。两份模型名都是 `shorten`，后注册的会占住这个名字，自注册表 `t_file_manager_upload_shorten_shorten` 不会被 `sequelize.sync` 建出来。
 
 ##### `POST {prefix}/upload-shorten`
 
@@ -226,6 +239,175 @@ curl -X POST \
 | `POST {prefix}/upload` | `['文件上传']` | `true` |
 
 二进制 multipart **不要**指望通用 `call_api` 传文件；Agent 应 `call_api` 签发短码后由客户端直传 multipart，或宿主用 `registerExtraTools`。
+
+#### 浏览器直传
+
+文件字节直接 POST 到对象存储。服务端只签发策略并在完成后建文件记录。浏览器使用 `@kne/cloud-upload`：
+
+```js
+import cloudUpload from '@kne/cloud-upload';
+
+const record = await cloudUpload({
+  file,
+  prepare: body => request.post('/api/v3/static/upload-direct/prepare', body),
+  complete: body => request.post('/api/v3/static/upload-direct/complete', body)
+});
+```
+
+`cloudUpload` 不发出这两个 HTTP 请求。调用方把请求方法传给 `prepare` 和 `complete`，登录态放在该方法里。`prepare` 的入参就是申请接口的请求体，`complete` 的入参是 `{ ticket }`。浏览器会把文件直接 POST 到对象存储，桶的 CORS 要允许页面来源。
+
+签发时的限制：
+
+- `size` 必须大于 0，且不超过 `directUpload.maxBytes`（默认与 `multipart.limits.fileSize` 相同），也不超过 2GB-1
+- `allowedMimeTypes`、`allowedExtensions` 非空时，MIME 与扩展名必须命中
+- 文件不大于 `multipartThreshold` 时，Post Policy 写入精确 object key、精确 `Content-Type`，以及 `content-length-range`（下界为文件大小，上界另留 64KB 表单开销）。OSS 与 S3 同时签入 `Content-MD5`。响应 `mode` 为 `post`
+- 文件大于 `multipartThreshold` 时，响应 `mode` 为 `multipart`。服务端用 STS 签发临时凭证，权限只到该对象的分片动作。OSS、S3 需要 `roleArn`。客户端按 `sdk` 调用 `ali-oss` 的 `multipartUpload`、`cos-js-sdk-v5` 的 `uploadFile`，或 `@aws-sdk/lib-storage` 的 `Upload`。分片大小为 `partSize`
+- `complete` 用 HEAD 核对对象大小与 Content-Type。`post` 再核对 ETag 是否等于内容 MD5；`multipart` 核对 ETag 是否为分段形式（带 `-分片数`）。不一致则删除对象且不建记录
+
+未配置 `directUpload.provider` 且未传入 `plugin` 时，下面两个路由不注册。
+
+```js
+const oss = require('@kne/fastify-file-manager/libs/storage/oss')({
+  region, accessKeyId, accessKeySecret, bucket, baseDir
+});
+
+fastify.register(require('@kne/fastify-file-manager'), {
+  ossAdapter: () => oss,
+  directUpload: {
+    provider: 'oss',
+    maxBytes: 20 * 1024 * 1024,
+    allowedMimeTypes: ['image/jpeg', 'image/png', 'application/pdf'],
+    allowedExtensions: ['.jpg', '.jpeg', '.png', '.pdf'],
+    oss: { region, accessKeyId, accessKeySecret, bucket, baseDir, roleArn }
+  }
+});
+```
+
+`provider` 为 `cos` 或 `s3` 时只读取同名配置块，并只加载那一家 Node SDK。浏览器端按响应里的 `sdk` 选择对应 SDK。
+
+##### 对接接口规范
+
+浏览器直传固定两个接口。成功时响应体是对象本身，直接包含 `ticket` 或文件 `id`，不要再包一层 `{ code, data }`。失败时 Fastify 错误体里的 `message` 会展示给调用方。
+
+`@kne/cloud-upload` 不附加 token 或 Cookie。调用方在 `prepare`、`complete` 里请求本插件的 `prefix`（默认 `/api/v${主版本}/static`）下的两个路径，并自行带上登录态。成功响应体要直接 resolve 给这两个函数，不要再包一层 `{ code, data }`。
+
+###### `POST {prefix}/upload-direct/prepare`
+
+签发一次性上传许可。文件字节不经过本接口。
+
+认证：`createAuthenticate('file:write')`。
+
+| 参数 | 类型 | 必填 | 描述 |
+|------|------|------|------|
+| `filename` | string | 是 | 原始文件名。空文件名返回 400 `filename 不能为空` |
+| `mimetype` | string | 是 | MIME。入库前去掉参数并转小写。空值返回 400 `mimetype 不能为空` |
+| `size` | number | 是 | 字节数，必须是大于 0 的整数，且不超过 `maxBytes` 与 2GB-1 |
+| `contentMd5` | string | 是 | 内容 MD5，32 位十六进制，比较前转为小写 |
+| `namespace` | string | 否 | 命名空间。未传时用插件 `namespace` |
+| `path` | string | 否 | 文件夹路径。未传时挂到该 `type` 的根目录 |
+| `type` | string | 否 | 业务域。未传时用 `defaultFolderType`，默认 `admin-file-system` |
+| `language` | string | 否 | 语言 |
+
+`allowedMimeTypes`、`allowedExtensions` 非空时，未命中分别返回 400 `文件类型不允许`、`文件扩展名不允许`。`contentMd5` 格式不对返回 400 `contentMd5 无效`。`size` 不是正整数返回 400 `size 无效`；超过 2GB-1 返回 400 `size 超过 2GB`；超过 `maxBytes` 返回 400 `文件大小超过限制（{maxBytes}）`。
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer <JWT_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"filename":"合同.pdf","mimetype":"application/pdf","size":204800,"contentMd5":"9e107d9d372bb6826bd81d3542a419d6","path":"contracts/2026"}' \
+  "http://localhost:3000/api/v3/static/upload-direct/prepare"
+```
+
+响应字段：
+
+| 字段 | 描述 |
+|------|------|
+| `ticket` | 一次性票据，`complete` 原样提交。登记成功后立即失效 |
+| `expiresAt` | 过期时间，毫秒时间戳。表单直传使用 `expiresIn`（默认 900 秒）。分片票据夹在 900 到 3600 秒 |
+| `sdk` | `oss`、`cos` 或 `s3`。客户端按这个值选择 SDK |
+| `mode` | 文件不大于 `multipartThreshold` 时为 `post`，大于时为 `multipart` |
+| `upload` | 上传参数 |
+
+对象键为 `{contentMd5}{原始扩展名}`，扩展名保留文件名中的大小写。配置了 `baseDir` 时作为键前缀。
+
+`mode` 为 `post` 时，`upload.url` 是表单地址，`upload.fields` 是策略字段。客户端按字段顺序写入表单，最后追加名为 `file` 的文件，不另行设置 `Content-Type`。策略锁住对象键、精确 `Content-Type`，以及 `content-length-range`（下界为文件大小，上界另留 64KB 表单开销）。OSS 与 S3 同时签入 `Content-MD5`（16 字节 MD5 的 Base64）。COS 的策略不放 `Content-MD5`。
+
+```json
+{
+  "ticket": "<一次性票据>",
+  "expiresAt": 1735689600000,
+  "sdk": "oss",
+  "mode": "post",
+  "upload": {
+    "url": "https://example-bucket.oss-cn-hangzhou.aliyuncs.com",
+    "fields": {
+      "key": "9e107d9d372bb6826bd81d3542a419d6.pdf",
+      "policy": "<Base64 策略>",
+      "OSSAccessKeyId": "<AccessKeyId>",
+      "Signature": "<签名>",
+      "Content-Type": "application/pdf",
+      "Content-MD5": "<16 字节 MD5 的 Base64>",
+      "success_action_status": "200"
+    }
+  }
+}
+```
+
+COS 的 `fields` 为 `key`、`policy`、`q-sign-algorithm`、`q-ak`、`q-key-time`、`q-signature`、`Content-Type`，地址形如 `https://{bucket}.cos.{region}.myqcloud.com`。S3 的 `url` 与 `fields` 来自 Presigned POST，`fields` 含 `Content-Type` 与 `Content-MD5`。
+
+`mode` 为 `multipart` 时签发只覆盖该对象键的临时凭证。OSS 允许 `InitiateMultipartUpload`、`UploadPart`、`CompleteMultipartUpload`、`AbortMultipartUpload`、`ListParts`。COS 允许同名的 `name/cos:*` 分片动作。S3 允许该键上的 `s3:PutObject`、`s3:AbortMultipartUpload`、`s3:ListMultipartUploadParts`。当前存储没有 `issueMultipart` 时返回 400 `当前存储不支持分片上传`。OSS、S3 未配置 `roleArn`，或 COS 桶名不以 APPID 结尾时，返回 400 并说明原因。
+
+```json
+{
+  "ticket": "<一次性票据>",
+  "expiresAt": 1735689600000,
+  "sdk": "oss",
+  "mode": "multipart",
+  "upload": {
+    "region": "oss-cn-hangzhou",
+    "bucket": "example-bucket",
+    "key": "9e107d9d372bb6826bd81d3542a419d6.pdf",
+    "partSize": 8388608,
+    "mime": "application/pdf",
+    "accessKeyId": "<临时 AccessKeyId>",
+    "accessKeySecret": "<临时 AccessKeySecret>",
+    "securityToken": "<SecurityToken>"
+  }
+}
+```
+
+COS 的 `region` 使用存储配置里的地域，例如 `ap-guangzhou`。S3 在配置了自定义地址时额外返回 `endpoint`、`forcePathStyle`。
+
+###### `POST {prefix}/upload-direct/complete`
+
+认证：`createAuthenticate('file:write')`。
+
+| 参数 | 类型 | 必填 | 描述 |
+|------|------|------|------|
+| `ticket` | string | 是 | `prepare` 返回的票据。空票据返回 400 `ticket 不能为空` |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer <JWT_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"ticket":"<一次性票据>"}' \
+  "http://localhost:3000/api/v3/static/upload-direct/complete"
+```
+
+服务端用票据中的对象键做 HEAD，同时满足下面四项才写入文件记录：
+
+| 核对项 | 规则 |
+|--------|------|
+| 对象存在 | 不存在返回 400 `文件尚未上传完成`，票据保留 |
+| 大小 | 等于签发时的 `size` |
+| Content-Type | 等于签发时的 `mimetype` |
+| ETag | `post`：去掉引号和 `W/` 后的小写值等于 `contentMd5`。`multipart`：匹配 `-[1-9]\d*$`，例如 `abc-2` |
+
+任一项不一致：删除对象、保留票据、返回 400 `上传内容与签发时不一致`。
+
+通过后先作废票据，再创建 `storageType` 为 `oss` 的文件记录（COS、S3 也使用该值），并按票据里的 `path`、`type`、`language` 挂到文件系统。响应与 `POST {prefix}/upload` 相同。挂载成功时带 `folder`，其中 `options.kind` 为 `file`，`options.fileId` 为文件 uuid，`options.linked` 为 `true`。
+
+票据无法解码、载荷无效或与本接口不匹配时返回 401，`message` 分别为 `直传票据无效或已过期`、`直传票据载荷无效`、`直传票据与当前接口不匹配`。登记成功后再次提交同一票据同样返回 401。票据后端不可用时返回 503 `直传票据后端未启用`。
 
 #### 文件上传接口
 

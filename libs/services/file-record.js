@@ -8,6 +8,7 @@ const { Readable } = require('node:stream');
 const compressing = require('compressing');
 const { glob } = require('glob');
 const MimeTypes = require('mime-types');
+const { resolveRemoteRead } = require('../storage/shared');
 
 module.exports = fp(async (fastify, fastifyOptions) => {
   const { models, services } = fastify.fileManager;
@@ -221,12 +222,12 @@ module.exports = fp(async (fastify, fastifyOptions) => {
   const getFileUrl = async ({ id, namespace }) => {
     const file = await detail({ id, namespace });
     const extension = path.extname(file.filename);
-    const ossServices = fastifyOptions.ossAdapter();
-    if (file.storageType === 'oss' && typeof ossServices.getFileLink !== 'function') {
+    const remote = resolveRemoteRead(fastifyOptions);
+    if (file.storageType === 'oss' && typeof remote.getFileLink !== 'function') {
       throw new Error('ossAdapter未正确配置无法读取oss类型存储文件');
     }
     if (file.storageType === 'oss') {
-      return await ossServices.getFileLink({ filename: `${file.hash}${extension}` });
+      return await remote.getFileLink({ filename: `${file.hash}${extension}` });
     }
 
     if (!(await fs.exists(`${fastifyOptions.root}/${file.hash}${extension}`))) {
@@ -239,13 +240,13 @@ module.exports = fp(async (fastify, fastifyOptions) => {
     const file = await detail({ id, namespace });
     const extension = path.extname(file.filename);
     const targetFileName = `${file.hash}${extension}`;
-    const ossServices = fastifyOptions.ossAdapter();
-    if (file.storageType === 'oss' && typeof ossServices.downloadFile !== 'function') {
+    const remote = resolveRemoteRead(fastifyOptions);
+    if (file.storageType === 'oss' && typeof remote.downloadFile !== 'function') {
       throw new Error('ossAdapter未正确配置无法读取oss类型存储文件');
     }
     let targetFile;
     if (file.storageType === 'oss') {
-      targetFile = await ossServices.downloadFile({ filename: targetFileName });
+      targetFile = await remote.downloadFile({ filename: targetFileName });
     }
     return Object.assign({}, file.get({ pain: true }), {
       id: file.uuid,
@@ -344,14 +345,14 @@ module.exports = fp(async (fastify, fastifyOptions) => {
 
     const extension = path.extname(file.filename);
     const targetFileName = `${file.hash}${extension}`;
-    const ossServices = fastifyOptions.ossAdapter();
+    const remote = resolveRemoteRead(fastifyOptions);
 
     let buffer;
     if (file.storageType === 'oss') {
-      if (typeof ossServices.downloadFile !== 'function') {
+      if (typeof remote.downloadFile !== 'function') {
         throw new Error('ossAdapter未正确配置无法读取oss类型存储文件');
       }
-      buffer = await ossServices.downloadFile({ filename: targetFileName });
+      buffer = await remote.downloadFile({ filename: targetFileName });
     } else {
       const filePath = path.resolve(fastifyOptions.root, targetFileName);
       if (!(await fs.exists(filePath))) {
@@ -369,12 +370,12 @@ module.exports = fp(async (fastify, fastifyOptions) => {
   const getFileReadStream = file => {
     const extension = path.extname(file.filename);
     const targetFileName = `${file.hash}${extension}`;
-    const ossServices = fastifyOptions.ossAdapter();
+    const remote = resolveRemoteRead(fastifyOptions);
     if (file.storageType === 'oss') {
-      if (typeof ossServices.getFileStream !== 'function') {
+      if (typeof remote.getFileStream !== 'function') {
         throw new Error('ossAdapter未正确配置无法读取oss类型存储文件');
       }
-      return ossServices.getFileStream({ filename: targetFileName });
+      return remote.getFileStream({ filename: targetFileName });
     } else {
       const filePath = path.resolve(fastifyOptions.root, targetFileName);
       return fs.createReadStream(filePath);

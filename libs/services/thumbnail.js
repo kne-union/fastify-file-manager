@@ -7,6 +7,7 @@ const { spawn } = require('node:child_process');
 const { pipeline } = require('node:stream/promises');
 const createError = require('http-errors');
 const MimeTypes = require('mime-types');
+const { resolveRemoteRead } = require('../storage/shared');
 
 const SIZE = 50;
 // PDF 页面与视频帧先渲染到长边约 200px，再由 sharp 裁成 SIZE，避免超大页面/高清视频产生巨大画布
@@ -143,9 +144,9 @@ module.exports = fp(async (fastify, fastifyOptions) => {
   // PDF / 视频在 OSS 上优先用签名 URL 让 pdfjs、ffmpeg 按需读取片段，避免整文件下载
   const withSourceUrl = async (file, fn) => {
     if (file.storageType === 'oss') {
-      const ossServices = fastifyOptions.ossAdapter();
-      if (typeof ossServices.getFileLink === 'function') {
-        return fn(await ossServices.getFileLink({ filename: getStorageFilename(file) }));
+      const remote = resolveRemoteRead(fastifyOptions);
+      if (typeof remote.getFileLink === 'function') {
+        return fn(await remote.getFileLink({ filename: getStorageFilename(file) }));
       }
     }
     return withSourceFile(file, fn);

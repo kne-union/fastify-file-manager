@@ -193,6 +193,98 @@ module.exports = fp(async (fastify, options) => {
     }
   );
 
+  if (services.directUpload?.enabled?.()) {
+    fastify.post(
+      `${options.prefix}/upload-direct/prepare`,
+      {
+        onRequest: options.createAuthenticate('file:write'),
+        schema: {
+          tags: [TAG_FILE],
+          'x-mcp-scenarios': ['文件上传'],
+          'x-mcp-confirm': false,
+          summary: '签发对象存储直传票据',
+          description:
+            '按文件名、大小、MIME 与内容 MD5 签发一次性直传票据。文件不超过 multipartThreshold 时写入 Post Policy。超过阈值时签发仅限该对象的临时凭证，客户端按 sdk 分片上传。响应中的 sdk 与 mode 告诉客户端怎么传。文件字节不经过本服务。',
+          body: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['filename', 'mimetype', 'size', 'contentMd5'],
+            properties: {
+              filename: { type: 'string', description: '原始文件名' },
+              mimetype: { type: 'string', description: '文件 MIME，签发后不可更改' },
+              size: { type: 'number', description: '文件字节数，签发后不可更改' },
+              contentMd5: { type: 'string', description: '文件内容 MD5，32 位十六进制' },
+              namespace: { type: 'string', description: '文件分类命名空间' },
+              path: { type: 'string', description: '文件系统文件夹路径；未传则挂到根目录' },
+              type: { type: 'string', description: '文件系统业务域 type，默认 admin-file-system' },
+              language: { type: 'string', description: '语言' }
+            }
+          },
+          response: success('直传签发结果', {
+            type: 'object',
+            additionalProperties: true,
+            properties: {
+              ticket: str('一次性票据，完成时提交'),
+              expiresAt: any('过期时间戳（毫秒）'),
+              sdk: str('当前存储：oss、cos 或 s3'),
+              mode: str('post 为表单直传，multipart 为 SDK 分片'),
+              upload: obj('上传参数', {
+                url: str('表单上传地址，mode 为 post 时使用'),
+                fields: any('表单字段。客户端追加 file 字段，且不要改 Content-Type'),
+                key: str('对象键，mode 为 multipart 时使用'),
+                partSize: any('分片大小（字节）'),
+                region: str('地域'),
+                bucket: str('存储桶'),
+                mime: str('分片上传使用的 Content-Type'),
+                accessKeyId: str('临时凭证'),
+                accessKeySecret: str('临时凭证'),
+                securityToken: str('临时凭证')
+              })
+            }
+          })
+        }
+      },
+      async request => {
+        return await services.directUpload.prepare(request.body || {});
+      }
+    );
+
+    fastify.post(
+      `${options.prefix}/upload-direct/complete`,
+      {
+        onRequest: options.createAuthenticate('file:write'),
+        schema: {
+          tags: [TAG_FILE],
+          'x-mcp-scenarios': ['文件上传'],
+          'x-mcp-confirm': true,
+          summary: '完成对象存储直传',
+          description:
+            '核对对象的大小与 Content-Type。表单直传再核对 ETag 是否等于内容 MD5；分片上传核对 ETag 是否为分段形式。一致则写入文件记录并挂到文件系统，响应与 POST /upload 相同。不一致则删除对象且不建记录。',
+          body: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['ticket'],
+            properties: {
+              ticket: { type: 'string', description: 'prepare 返回的一次性票据' }
+            }
+          },
+          response: uploadedRecord('直传完成后的文件记录，挂载到文件系统时带 folder')
+        }
+      },
+      async request => {
+        const { record, mount } = await services.directUpload.complete({ ticket: request.body?.ticket });
+        const folder = await attachUploadedRecord({
+          services,
+          record,
+          path: mount.path,
+          type: mount.type,
+          language: mount.language
+        });
+        return folder ? Object.assign({}, record, { folder }) : record;
+      }
+    );
+  }
+
   fastify.post(
     `${options.prefix}/uploadUrl`,
     {
