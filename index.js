@@ -3,6 +3,8 @@ const path = require('node:path');
 const os = require('node:os');
 const fs = require('fs-extra');
 const packageJson = require('./package.json');
+const { createStoragePlugin } = require('./libs/storage');
+const { normalizeMultipartOptions } = require('./libs/storage/shared');
 
 module.exports = fp(
   async (fastify, options) => {
@@ -109,6 +111,28 @@ module.exports = fp(
       uploadShorten.shortenName = internalName;
     }
     options.uploadShorten = uploadShorten;
+
+    const directUpload = Object.assign(
+      {
+        provider: '',
+        expiresIn: 900,
+        maxBytes: options.multipart?.limits?.fileSize,
+        allowedMimeTypes: [],
+        allowedExtensions: [],
+        partSize: 8 * 1024 * 1024,
+        multipartThreshold: 100 * 1024 * 1024,
+        plugin: null
+      },
+      options.directUpload || {}
+    );
+    Object.assign(directUpload, normalizeMultipartOptions(directUpload));
+    if (!(Number(directUpload.maxBytes) > 0)) {
+      directUpload.maxBytes = options.multipart?.limits?.fileSize || 500 * 1024 * 1024;
+    }
+    if (!directUpload.plugin && directUpload.provider) {
+      directUpload.plugin = createStoragePlugin(String(directUpload.provider), directUpload[directUpload.provider]);
+    }
+    options.directUpload = directUpload;
 
     fastify.register(require('@fastify/multipart'), options.multipart);
     fastify.register(require('@kne/fastify-namespace'), {
