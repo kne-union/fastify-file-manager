@@ -337,6 +337,29 @@ module.exports = fp(async (fastify, fastifyOptions) => {
     await file.save();
   };
 
+  // 用已上传的 source 文件覆盖 id 文件的内容（id 不变），随后移除 source 记录及上传时自动挂载的 linked 节点；
+  // 存储对象按 hash + 扩展名定位且删除为软删除，source 记录移除后对象仍由 id 文件引用
+  const replaceByFile = async ({ id, sourceId }) => {
+    const file = await detail({ id });
+    const source = await detail({ id: sourceId });
+    if (String(file.uuid) === String(source.uuid)) {
+      throw new Error('替换文件不能与原文件相同');
+    }
+    file.filename = source.filename;
+    file.encoding = source.encoding;
+    file.mimetype = source.mimetype;
+    file.hash = source.hash;
+    file.size = source.size;
+    file.storageType = source.storageType;
+    file.options = source.options;
+    await file.save();
+    await source.destroy();
+    if (services.folder?.detachFile) {
+      await services.folder.detachFile({ fileId: source.uuid });
+    }
+    return Object.assign({}, file.get({ plain: true }), { id: file.uuid });
+  };
+
   const getFileBlob = async ({ id, namespace }) => {
     const file = await detail({ id, namespace });
     if (!file) {
@@ -486,6 +509,7 @@ module.exports = fp(async (fastify, fastifyOptions) => {
     getFileList,
     deleteFiles,
     renameFile,
+    replaceByFile,
     getFileBlob,
     getFileStream,
     getFileReadStream,
@@ -501,6 +525,7 @@ module.exports = fp(async (fastify, fastifyOptions) => {
       getFileList,
       deleteFiles,
       renameFile,
+      replaceByFile,
       getFileBlob,
       getFileStream,
       getFileReadStream,
