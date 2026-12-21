@@ -548,6 +548,31 @@ module.exports = fp(async (fastify, options) => {
   );
 
   fastify.post(
+    `${options.prefix}/replace-file-from`,
+    {
+      onRequest: options.createAuthenticate('file:mange'),
+      schema: {
+        tags: [TAG_LIBRARY],
+        summary: '用已上传文件替换文件',
+        description:
+          '先用任意上传方式（upload、upload-direct 等）上传新文件得到 sourceId，再调用本接口：用 sourceId 的内容与文件名覆盖 id 文件，id 不变；随后移除 sourceId 文件记录及其上传时自动挂载的 linked 节点（存储对象保留，由 id 文件引用）',
+        body: {
+          type: 'object',
+          required: ['id', 'sourceId'],
+          properties: {
+            id: { type: 'string', description: '要替换的文件id（uuid，兼容主键）' },
+            sourceId: { type: 'string', description: '新上传的文件id（uuid，兼容主键）' }
+          }
+        },
+        response: success('替换后的文件记录', fileRecord)
+      }
+    },
+    async request => {
+      return await services.fileRecord.replaceByFile(request.body);
+    }
+  );
+
+  fastify.post(
     `${options.prefix}/rename-file`,
     {
       onRequest: options.createAuthenticate('file:mange'),

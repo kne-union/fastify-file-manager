@@ -483,6 +483,45 @@ curl -X POST \
 
 ---
 
+#### 替换文件接口
+
+##### `POST {prefix}/replace-file-from`
+
+用已上传的文件替换指定文件，文件 id 不变。上传与替换分两步：先用任意上传方式（`upload`、`upload-direct` 等，即宿主统一的上传方法）上传新文件拿到 `sourceId`，再调用本接口。原 multipart 接口 `replace-file` 保持不变。
+
+###### 认证要求
+
+`file:mange`
+
+###### 请求 Body（application/json）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| id | string | 是 | 要替换的文件 id（uuid，兼容主键） |
+| sourceId | string | 是 | 新上传的文件 id（uuid，兼容主键），不能与 `id` 相同 |
+
+###### 处理逻辑
+
+| 步骤 | 说明 |
+|---|---|
+| 覆盖 | 用 `sourceId` 的 filename、encoding、mimetype、hash、size、storageType、options 覆盖 `id` 文件记录 |
+| 清理记录 | 软删除 `sourceId` 文件记录；存储对象按 hash + 扩展名定位，保留并由 `id` 文件引用 |
+| 清理挂载 | 移除所有业务域中引用 `sourceId` 的 linked 文件节点（上传时自动挂载的节点），非 linked 节点不动 |
+
+###### 响应
+
+替换后的文件记录（`id` 为原文件 id）。
+
+###### 响应状态码
+
+| 状态码 | 描述 |
+|---|---|
+| 200 | 替换成功 |
+| 400 | 缺少 id 或 sourceId |
+| 500 | 文件不存在，或 sourceId 与 id 相同 |
+
+---
+
 #### 文件缩略图接口
 
 ##### `GET {prefix}/thumbnail/:id`

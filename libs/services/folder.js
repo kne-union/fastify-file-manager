@@ -295,6 +295,24 @@ module.exports = fp(async (fastify, fastifyOptions) => {
     return Object.assign({}, plain, { file: record });
   };
 
+  // 移除所有业务域中引用该文件的 linked 文件节点，不删文件实体；非 linked 节点保留
+  const detachFile = async ({ fileId }) => {
+    if (!fileId) {
+      return 0;
+    }
+    const rows = await group.models.tag.findAll({ where: { options: { fileId: String(fileId) } } });
+    let count = 0;
+    for (const row of rows) {
+      const plain = typeof row.get === 'function' ? row.get({ plain: true }) : row;
+      if (getNodeKind(plain) !== 'file' || plain.options?.linked !== true) {
+        continue;
+      }
+      await row.destroy();
+      count += 1;
+    }
+    return count;
+  };
+
   const remove = async ({ type, id, language, tenantId }) => {
     if (!type) {
       throw new Error('必须传入类型');
@@ -749,7 +767,8 @@ module.exports = fp(async (fastify, fastifyOptions) => {
       rename,
       addFiles,
       ensurePath,
-      attachRecord
+      attachRecord,
+      detachFile
     }
   });
 });
